@@ -1,8 +1,14 @@
 // ============================================================
-//  TalafozYar — تلفظ‌یار  (نسخه 3.1)
+//  TalafozYar — تلفظ‌یار  (نسخه 3.2)
 //  اپ واقعی و کم‌حجم ویندوز برای حرکه‌های فارسی
 //  Win32 C++‎ — بدون هیچ وابستگی، فقط یک فایل exe
 //
+//  نسخه 3.2 — آیکن حرفه‌ای جدید (چندسایزه) + دو باگ:
+//  ۱) تریگر لبه فقط نوار میانی دیوار است (دور محل باز شدن پنل)،
+//     نه تمام ارتفاع لبه — گوشه‌ها دیگر پنل را باز نمی‌کنند.
+//  ۲) بعد از بسته‌شدن خودکار، پنل تا وقتی ماوس از نوار تریگر
+//     بیرون نرفته دوباره باز نمی‌شود — حلقه‌ی باز/بسته‌شدن
+//     پشت سر هم تمام شد.
 //  نسخه 3.1 — تغییر نام از «تلفظ‌یار» به «تلفظ‌یار» + مهاجرت
 //  خودکار: نسخه‌ی قدیمی (تلفظ‌یار) هنگام نصب بسته و حذف می‌شود
 //  و تنظیماتش (لبه، مانیتور، شفافیت) به نسخه‌ی جدید می‌رسد.
@@ -90,6 +96,10 @@ static bool g_animating = false;
 static int g_x = 0;             // موقعیت فعلی پنل
 static int g_targetX = 0;       // مقصد انیمیشن
 static int g_edgeDwell = 0;     // ماوس چند تیک لبه مانده
+static bool g_edgeArmed = true; // تریگر لبه آماده است؟ بعد از بسته‌شدن
+                                // خودکار، تا وقتی ماوس از نوار تریگر
+                                // بیرون نرفته دوباره باز نمی‌شود
+                                // (رفع حلقه‌ی باز/بسته‌شدن نسخه ۳٫۲).
 static int g_awayTicks = 0;     // ماوس چند تیک بیرون پنل مانده
 static wchar_t g_iniPath[MAX_PATH] = {0};
 static wchar_t g_exePath[MAX_PATH] = {0};
@@ -367,7 +377,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             WS_CHILD | WS_VISIBLE | SS_RIGHT,
             20, 16, 240, 28, hwnd, NULL, g_hInst, NULL);
         SendMessageW(hTitle, WM_SETFONT, (WPARAM)hFontTitle, TRUE);
-        HWND hVer = CreateWindowExW(0, L"STATIC", L"تلفظ‌یار — نسخه 3.1",
+        HWND hVer = CreateWindowExW(0, L"STATIC", L"تلفظ‌یار — نسخه 3.2",
             WS_CHILD | WS_VISIBLE | SS_RIGHT,
             20, 46, 240, 20, hwnd, NULL, g_hInst, NULL);
         SendMessageW(hVer, WM_SETFONT, (WPARAM)hFontSmall, TRUE);
@@ -824,6 +834,10 @@ static LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 if (g_x == PanelHiddenX()) {
                     ShowWindow(hwnd, SW_HIDE);
                     g_visible = false;
+                    // پنل بسته شد: تریگر لبه غیرفعال می‌ماند تا وقتی
+                    // ماوس از نوار تریگر بیرون برود (رفع حلقه‌ی
+                    // باز/بسته‌شدن نسخه ۳٫۲).
+                    g_edgeArmed = false;
                 }
             } else {
                 g_x += step;
@@ -832,16 +846,27 @@ static LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         } else if (!g_visible) {
             // ماوس به لبه‌ی مانیتور انتخاب‌شده رسید؟
+            // فقط نوار میانی لبه تریگر می‌کند — یعنی محدوده‌ی عمودی
+            // دور محل باز شدن پنل (۱۰۰ پیکسل بالا و پایین پنل)، نه
+            // تمام ارتفاع لبه؛ گوشه‌های دیوار پنل را باز نمی‌کنند
+            // (رفع باگ نسخه ۳٫۲).
             const MonInfo* m = SelectedMonitor();
-            bool atEdge = (g_edge == 0)
-                ? (pt.x >= m->rc.right - 2 && pt.y >= m->rc.top && pt.y < m->rc.bottom)
-                : (pt.x <= m->rc.left + 1 && pt.y >= m->rc.top && pt.y < m->rc.bottom);
-            if (atEdge) {
+            int py = PanelY();
+            bool inZoneY = (pt.y >= py - 100 && pt.y < py + PANEL_H + 100);
+            bool atEdge = inZoneY && ((g_edge == 0)
+                ? (pt.x >= m->rc.right - 2)
+                : (pt.x <= m->rc.left + 1));
+            if (!atEdge) {
+                g_edgeArmed = true;
+                g_edgeDwell = 0;
+            } else if (g_edgeArmed) {
                 if (++g_edgeDwell >= 8) { // ~۲۴۰ میلی‌ثانیه مکث
                     g_edgeDwell = 0;
                     StartShow();
                 }
             } else {
+                // ماوس هنوز توی نوار تریگر است ولی پنل تازه بسته
+                // شده — صبر می‌کنیم تا اول از نوار بیرون برود.
                 g_edgeDwell = 0;
             }
         } else {
